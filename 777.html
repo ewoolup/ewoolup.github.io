@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aegis Authenticator (Web)</title>
+    <!-- 引入 jsOTP 核心算法库用于计算 TOTP -->
+    <script src="https://cdn.jsdelivr.net/npm/jsotp@1.0.0/dist/jsotp.min.js"></script>
+    <!-- 引入 html5-qrcode 用于调用摄像头和识别相册二维码 -->
+    <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- 引入 Material Icons 字体图标 -->
+    <link href="https://googleapis.com" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #121212;
+            --surface-color: #1e1e1e;
+            --primary-color: #ffb300; /* Aegis 经典的深琥珀金 */
+            --primary-variant: #ff8f00;
+            --text-primary: #ffffff;
+            --text-secondary: #b0b0b0;
+            --border-color: #2c2c2c;
+            --danger-color: #cf6679;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+        }
+
+        .phone-container {
+            width: 100%;
+            max-width: 480px;
+            background-color: var(--bg-color);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        /* 顶部导航栏 - 纯正 Aegis 风格 */
+        header {
+            background-color: var(--surface-color);
+            padding: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border-color);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        header h1 {
+            margin: 0;
+            font-size: 20px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+
+        .header-icons {
+            display: flex;
+            gap: 16px;
+            cursor: pointer;
+        }
+
+        /* 搜索框 */
+        .search-container {
+            padding: 12px 16px;
+            background-color: var(--bg-color);
+        }
+
+        .search-bar {
+            width: 100%;
+            background-color: var(--surface-color);
+            border: 1px solid var(--border-color);
+            border-radius: 24px;
+            padding: 10px 16px;
+            box-sizing: border-box;
+            color: var(--text-primary);
+            font-size: 15px;
+            outline: none;
+        }
+
+        /* 账户列表区域 */
+        .account-list {
+            flex: 1;
+            padding: 8px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            padding-bottom: 100px;
+        }
+
+        /* 账户卡片布局参考 Aegis */
+        .account-card {
+            background-color: var(--surface-color);
+            border-radius: 12px;
+            padding: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border: 1px solid var(--border-color);
+            position: relative;
+            user-select: none;
+        }
+
+        .account-details {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            flex: 1;
+        }
+
+        /* 头像首字母占位 */
+        .account-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background-color: var(--border-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: var(--primary-color);
+            font-weight: bold;
+            font-size: 18px;
+        }
+
+        .account-text {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .issuer {
+            font-size: 14px;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+
+        .label {
+            font-size: 13px;
+            color: #757575;
+        }
+
+        .code-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-top: 4px;
+        }
+
+        .code-text {
+            font-size: 28px;
+            font-weight: 700;
+            color: var(--primary-color);
+            letter-spacing: 1px;
+            cursor: pointer;
+        }
+
+        /* 右侧环形进度条与操作 */
+        .card-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .progress-circle {
+            position: relative;
+            width: 28px;
+            height: 28px;
+        }
+
+        .progress-circle svg {
+            transform: rotate(-90deg);
+            width: 28px;
+            height: 28px;
+        }
+
+        .circle-bg {
+            fill: none;
+            stroke: #2c2c2c;
+            stroke-width: 3;
+        }
+
+        .circle-val {
+            fill: none;
+            stroke: var(--primary-color);
+            stroke-width: 3;
+            stroke-dasharray: 75.4; /* 2 * PI * 12 */
+            stroke-dashoffset: 0;
+            transition: stroke-dashoffset 1s linear, stroke 0.3s;
+        }
+
+        .delete-icon {
+            color: var(--danger-color);
+            cursor: pointer;
+            opacity: 0.6;
+            transition: opacity 0.2s;
+        }
+
+        .delete-icon:hover {
+            opacity: 1;
+        }
+
+        /* Aegis 标志性的悬浮操作按钮 (FAB) */
+        .fab {
+            position: fixed;
+            bottom: 24px;
+            right: calc(50% - 216px); /* 居中适配手机屏幕 */
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background-color: var(--primary-color);
+            color: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+            cursor: pointer;
+            z-index: 200;
+            transition: transform 0.2s;
+        }
+
+        @media (max-width: 480px) {
+            .fab { right: 24px; }
+        }
+
+        .fab:active {
+            transform: scale(0.95);
+        }
+
+        /* 弹出式多功能扩展菜单 (扫码、相册、手动) */
+        .fab-menu {
+            position: fixed;
+            bottom: 90px;
+            right: calc(50% - 216px);
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 200;
+        }
+
+        @media (max-width: 480px) {
+            .fab-menu { right: 24px; }
+        }
+
+        .fab-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            justify-content: flex-end;
+            cursor: pointer;
+        }
+
+        .fab-label {
+            background-color: var(--surface-color);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+        }
+
+        .fab-sub-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background-color: var(--surface-color);
+            color: var(--primary-color);
+            border: 1px solid var(--border-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+        }
+
+        /* 模态弹窗基础样式 */
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.8);
+            z-index: 300;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .modal-content {
+            background-color: var(--surface-color);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 400px;
+            padding: 24px;
+            box-sizing: border-box;
+            border: 1px solid var(--border-color);
+        }
+
+        .modal-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-top: 0;
+            margin-bottom: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 16px;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 13px;
+            color: var(--text-secondary);
+            margin-bottom: 6px;
+        }
+
+        .form-group input {
+            width: 100%;
+            background-color: var(--bg-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 10px;
+            box-sizing: border-box;
+            color: var(--text-primary);
+            font-size: 15px;
+            outline: none;
+        }
+
+        .form-group input:focus {
+            border-color: var(--primary-color);
+        }
+
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 12px;
+            margin-top: 24px;
+        }
+
+        .btn {
+            padding: 10px 16px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            border: none;
+        }
+
+        .btn-flat {
+            background: none;
+            color: var(--primary-color);
+        }
+
+        .btn-primary {
+            background-color: var(--primary-color);
+            color: #000;
+        }
+
+        /* 针对手机镜头优化过的扫描视窗 */
+        #scanner-view {
+            width: 100%;
+            max-width: 310px;
+            height: 310px;
+            background: #000;
+            border-radius: 12px;
+            overflow: hidden;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+
+
